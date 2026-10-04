@@ -560,10 +560,61 @@ require('lazy').setup({
             typescriptreact = true,
           }
 
+          local function goto_ts_source_definition()
+            local bufnr = event.buf
+            local clients = vim.tbl_filter(function(lsp_client)
+              return lsp_client.name == 'tsgo' and lsp_client.attached_buffers[bufnr]
+            end, vim.lsp.get_clients { bufnr = bufnr })
+
+            if vim.tbl_isempty(clients) then
+              require('telescope.builtin').lsp_implementations()
+              return
+            end
+
+            local client = clients[1]
+            local offset_encoding = client.offset_encoding or 'utf-16'
+            local params = vim.lsp.util.make_position_params(0, offset_encoding)
+
+            client:request('custom/textDocument/sourceDefinition', params, function(err, result)
+              if err then
+                vim.notify(err.message or vim.inspect(err), vim.log.levels.WARN)
+                require('telescope.builtin').lsp_definitions()
+                return
+              end
+
+              if not result or vim.tbl_isempty(result) then
+                require('telescope.builtin').lsp_definitions()
+                return
+              end
+
+              local locations = vim.islist(result) and result or { result }
+              if #locations == 1 then
+                vim.lsp.util.show_document(locations[1], offset_encoding, { focus = true })
+                return
+              end
+
+              local items = vim.lsp.util.locations_to_items(locations, offset_encoding)
+
+              require('telescope.pickers')
+                .new({}, {
+                  prompt_title = 'TS Source Definitions',
+                  finder = require('telescope.finders').new_table {
+                    results = items,
+                    entry_maker = require('telescope.make_entry').gen_from_quickfix {},
+                  },
+                  previewer = require('telescope.config').values.qflist_previewer {},
+                  sorter = require('telescope.config').values.generic_sorter {},
+                  push_cursor_on_edit = true,
+                  push_tagstack_on_edit = true,
+                })
+                :find()
+            end, bufnr)
+          end
+
           if ts_filetypes[vim.bo[event.buf].filetype] then
-            -- Stock ts_ls has no `sourceDefinition` request, so gd is the same
-            -- jump as every other filetype; only gD is TypeScript-specific.
+            map('gd', goto_ts_source_definition, '[G]oto Source [D]efinition')
             map('gD', require('telescope.builtin').lsp_definitions, '[G]oto TypeScript [D]eclaration')
+            map('gs', goto_ts_source_definition, '[G]oto [S]ource Definition')
           else
             -- Jump to the definition of the word under your cursor.
             --  This is where a variable was first declared, or where a function is defined, etc.
@@ -690,15 +741,11 @@ require('lazy').setup({
             },
           },
         },
-        -- Stock TypeScript server for .ts/.tsx/.js/.jsx, plus .vue, which is
-        -- not in ts_ls's default filetypes: vue_ls forwards `tsserver/request`
-        -- here with the Vue plugin loaded.
+        -- ts_ls serves .vue only (not in its default filetypes): vue_ls
+        -- forwards `tsserver/request` here with the Vue plugin loaded.
+        -- .ts/.tsx/.js/.jsx belong to the hand-rolled tsgo server below.
         ts_ls = {
           filetypes = {
-            'javascript',
-            'javascriptreact',
-            'typescript',
-            'typescriptreact',
             'vue',
           },
           init_options = {
@@ -1386,6 +1433,21 @@ end, { desc = 'Toggle Diagnostics' })
 
 -- PERFORMANCE: Use :noa wa to save without triggering autocommands (faster)
 vim.keymap.set('n', '<leader>w', ':noa wa<CR>', { silent = true, noremap = true })
+
+-- TS 7 (tsgo) LSP implementation. Registered through the modern vim.lsp.config
+-- API: on Neovim 0.12 the legacy `require('lspconfig')` custom-server recipe
+-- registers but silently never launches, so it cannot be kept as-is.
+vim.lsp.config('tsgo', {
+  cmd = { 'tsgo', '--lsp', '--stdio' },
+  filetypes = { 'typescript', 'typescriptreact', 'javascript', 'javascriptreact' },
+  root_markers = { 'package.json', 'tsconfig.json', '.git' },
+  settings = {},
+  -- lspconfig's tsgo alias just forwards to their tsc config and emits a
+  -- rename notice on every attach; keep our name (the gd/gs jump filters on
+  -- client 'tsgo') and drop the notice.
+  on_init = function() end,
+})
+vim.lsp.enable 'tsgo'
 
 vim.api.nvim_create_autocmd('FileType', {
   callback = function(args)
