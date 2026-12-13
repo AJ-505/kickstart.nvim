@@ -761,6 +761,7 @@ require('lazy').setup({
         },
         vue_ls = {},
         rust_analyzer = {},
+        ols = {},
       }
 
       -- Ensure the servers and tools above are installed
@@ -812,6 +813,13 @@ require('lazy').setup({
     },
     opts = {
       notify_on_error = false,
+      formatters = {
+        odinfmt = {
+          command = 'odinfmt',
+          args = { '-stdin' },
+          stdin = true,
+        },
+      },
       format_on_save = function(bufnr)
         -- Disable "format_on_save lsp_fallback" for languages that don't
         -- have a well standardized coding style. You can add additional
@@ -828,6 +836,7 @@ require('lazy').setup({
       end,
       formatters_by_ft = {
         lua = { 'stylua' },
+        odin = { 'odinfmt' },
         javascript = { 'prettier', stop_after_first = true },
         typescriptreact = { 'prettier', stop_after_first = true },
         vue = { 'prettier', stop_after_first = true },
@@ -1026,7 +1035,15 @@ require('lazy').setup({
   {
     'numToStr/Comment.nvim',
     opts = {
-      -- add any options here
+      -- Neovim 0.12 returns nil (instead of raising) from `vim.treesitter.get_parser`
+      -- when a parser is missing, which crashes Comment.nvim's treesitter lookup. The
+      -- hook resolves parserless buffers from 'commentstring' before that lookup runs.
+      pre_hook = function(ctx)
+        if vim.treesitter.get_parser(0) ~= nil then
+          return nil
+        end
+        return require('Comment.ft').get(vim.bo.filetype, ctx.ctype) or vim.bo.commentstring
+      end,
     },
   },
   {
@@ -1267,6 +1284,7 @@ require('lazy').setup({
         'luadoc',
         'markdown',
         'markdown_inline',
+        'odin',
         'query',
         'rust',
         'vim',
